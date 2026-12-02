@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { hubLoginUrl, looksLikeXaiKey, startCheckout } from "@/lib/license";
 import type { LicensePlan } from "@/lib/license";
@@ -26,6 +27,12 @@ export function Paywall({
   onApiKey,
   error,
 }: PaywallProps) {
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const buy = (key: "patch-lifetime" | "forge-pass-monthly") => {
+    setCheckoutError(null);
+    if (!signedIn) globalThis.location.href = loginUrl || hubLoginUrl();
+    else void startCheckout(key).catch((error: unknown) => setCheckoutError(error instanceof Error ? error.message : "Checkout could not start."));
+  };
   if (plan === "preview") {
     return (
       <p className="rounded-xl bg-surface px-4 py-3 text-sm text-muted shadow-border">
@@ -93,7 +100,8 @@ export function Paywall({
           a one-time buy with your own API, or the whole Forge line.
         </p>
       </div>
-      {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
+      {error || checkoutError ? <p role="alert" className="mt-3 text-sm text-danger">{checkoutError || error}</p> : null}
+      {!signedIn && <Button type="button" variant="secondary" className="mt-3" onClick={() => { globalThis.location.href = loginUrl || hubLoginUrl(); }}>Sign in to your existing account</Button>}
       <div className="mt-4 grid gap-3 md:grid-cols-2">
         <article className="flex flex-col gap-3 rounded-lg bg-surface-2 p-4 shadow-border">
           <p className="font-mono text-2xs uppercase tracking-widest text-faint">Lifetime</p>
@@ -103,10 +111,7 @@ export function Paywall({
           <p className="text-sm text-muted">Yours forever. You bring an xAI API key for the designer.</p>
           <Button
             type="button"
-            onClick={() => {
-              if (!signedIn) globalThis.location.href = loginUrl || hubLoginUrl();
-              else void startCheckout("patch-lifetime");
-            }}
+            onClick={() => buy("patch-lifetime")}
           >
             {signedIn ? "Buy Patchform" : "Sign in to buy"}
           </Button>
@@ -122,10 +127,7 @@ export function Paywall({
           <Button
             type="button"
             variant="secondary"
-            onClick={() => {
-              if (!signedIn) globalThis.location.href = loginUrl || hubLoginUrl();
-              else void startCheckout("forge-pass-monthly");
-            }}
+            onClick={() => buy("forge-pass-monthly")}
           >
             {signedIn ? "Get the Pass" : "Sign in for the Pass"}
           </Button>
