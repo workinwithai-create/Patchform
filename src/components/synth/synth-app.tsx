@@ -74,6 +74,10 @@ export function SynthApp() {
 
       <main className="min-h-0 min-w-0 overflow-y-auto px-4 py-3 md:px-6">
         <div className="flex flex-col gap-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted" aria-live="polite">
+          <span>{license.checking ? "Checking account…" : license.signedIn ? (license.plan === "pass" ? "Forge Pass active" : license.plan === "lifetime" ? "Lifetime license active" : "Signed in · no license") : "Not signed in"}</span>
+          {!license.checking && <a className="underline underline-offset-4" href={license.loginUrl}>{license.signedIn ? "Reconnect account" : "Sign in"}</a>}
+        </div>
         <Paywall
           checking={license.checking}
           entitled={license.entitled}
@@ -91,6 +95,7 @@ export function SynthApp() {
           locked={locked}
           needsKey={needsKey}
           apiKey={license.apiKey}
+          useOwnKey={license.plan === "lifetime"}
           onPatch={synth.setPatch}
           onPreview={() => synth.preview()}
         />
