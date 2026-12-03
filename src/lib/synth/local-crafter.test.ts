@@ -32,3 +32,8 @@ test("refinement preserves the original and unrelated controls", () => {
  const r=refinePatch(q,"No reverb");assert.equal(r.reverb,0);
 });
 test("unrecognized refinement reports a useful error",()=>assert.throws(()=>refinePatch(localCraft("bass"),"potato"),/specific change/));
+
+test("cello crossed with distorted church organ layers an organ over a bowed-string-like base", () => {
+ const p=localCraft("Cello crossed with a distorted church organ");
+ assert.equal(p.waveform,"sawtooth"); assert.equal(p.textureType,"square");assert.ok(p.texture!>0);assert.ok(p.drive!>0);
+});
