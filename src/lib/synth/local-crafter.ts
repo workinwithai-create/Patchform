@@ -2,7 +2,7 @@ import { sanitizePatch, type Patch } from "./types.ts";
 
 type Base = Omit<Patch, "name" | "description">;
 const BASES: [RegExp, Base, string][] = [
-  [/\b(pad|string|strings|choir|wash|swell|atmos|ambient)\b/i, { waveform: "sawtooth", detune: 14, osc2Mix: 0.55, subMix: 0.15, noiseMix: 0.03, cutoff: 1200, resonance: 0.9, filterType: "lowpass", filterEnv: 0.2, attack: 0.55, decay: 0.5, sustain: 0.8, release: 1.8 }, "pad"],
+  [/\b(pad|string|strings|cello|violin|viola|choir|wash|swell|atmos|ambient)\b/i, { waveform: "sawtooth", detune: 14, osc2Mix: 0.55, subMix: 0.15, noiseMix: 0.03, cutoff: 1200, resonance: 0.9, filterType: "lowpass", filterEnv: 0.2, attack: 0.55, decay: 0.5, sustain: 0.8, release: 1.8 }, "pad"],
   [/\b(acid|303|squelch)\b/i, { waveform: "square", detune: 0, osc2Mix: 0, subMix: 0.25, noiseMix: 0, cutoff: 450, resonance: 11, filterType: "lowpass", filterEnv: 0.85, attack: 0.006, decay: 0.2, sustain: 0.12, release: 0.1 }, "acid"],
   [/\b(sub|bass|808|low end)\b/i, { waveform: "sawtooth", detune: 3, osc2Mix: 0.15, subMix: 0.75, noiseMix: 0, cutoff: 380, resonance: 2, filterType: "lowpass", filterEnv: 0.3, attack: 0.01, decay: 0.22, sustain: 0.85, release: 0.2 }, "bass"],
   [/\b(pluck|harp|guitar|pizz|koto|banjo|mandolin)\b/i, { waveform: "triangle", detune: 4, osc2Mix: 0.2, subMix: 0.1, noiseMix: 0.01, cutoff: 2400, resonance: 1.5, filterType: "lowpass", filterEnv: 0.72, attack: 0.005, decay: 0.26, sustain: 0.06, release: 0.18 }, "pluck"],
@@ -29,7 +29,7 @@ const MODS: [RegExp, (p: Base) => void][] = [
 
 export function localCraft(prompt: string): Patch {
   const primary = prompt.split(/\b(?:with|crossed with|mixed with|layered with|dissolving into|into|plus)\b/i)[0];
-  const hit = BASES.find(([re]) => re.test(primary)) ?? BASES.find(([re]) => re.test(prompt)) ?? BASES[7];
+  const hit = /\b(piano|rhodes|wurli|electric piano)\b/i.test(primary) ? BASES[5] : BASES.find(([re]) => re.test(primary)) ?? BASES.find(([re]) => re.test(prompt)) ?? BASES[7];
   const base: Base = { ...hit[1] };
   const used: string[] = [];
   for (const [re, fn] of MODS) if (re.test(prompt)) {
@@ -58,7 +58,7 @@ export function expressiveChanges(prompt: string, base: Partial<Patch> = {}): So
     if (/\b(long|slow|cathedral)\b/.test(text)) next.delayTime = .65;
     if (/\b(short|quick|slapback)\b/.test(text)) next.delayTime = .12;
   }
-  if (/\b(distort|distortion|overdrive|gritty|growl|growls|engine|saturation)\b/.test(text)) next.drive = amount("distortion|drive|overdrive|saturation", "drive", .42, .82);
+  if (/\b(distort|distorted|distortion|overdrive|gritty|growl|growls|growling|engine|saturation)\b/.test(text)) next.drive = amount("distortion|distorted|drive|overdrive|saturation", "drive", .42, .82);
   if (/\b(glass|metallic|metal|bell|harmonics|crystal|inharmonic|engine)\b/.test(text)) {
     next.fm = amount("fm|metallic|harmonics", "fm", .32, .65);
     next.texture = .3; next.textureType = "sine"; next.textureRatio = /metal|engine/.test(text) ? 2.73 : 2;
