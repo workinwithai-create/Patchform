@@ -6,6 +6,7 @@ import { Oscilloscope } from "@/components/synth/oscilloscope";
 import { PatchCrafter } from "@/components/synth/patch-crafter";
 import { WaveformSelect } from "@/components/synth/waveform-select";
 import { Button } from "@/components/ui/button";
+import { InstrumentLibrary } from "@/components/synth/instrument-library";
 import { Paywall } from "@/components/synth/paywall";
 import { looksLikeXaiKey } from "@/lib/license";
 import { midiToName, octaveToMidiC } from "@/lib/synth/notes";
@@ -98,8 +99,22 @@ export function SynthApp() {
           useOwnKey={license.plan === "lifetime"}
           onPatch={synth.setPatch}
           onPreview={() => synth.preview()}
+          onAudition={async () => { await synth.enable(); synth.preview(); }}
         />
 
+        <InstrumentLibrary patch={synth.patch} onPatch={synth.setPatch} />
+        <div className="flex flex-col gap-3 rounded-xl bg-surface p-3 shadow-border md:p-4">
+          <h2 className="font-display text-lg">Sound character &amp; space</h2>
+          <p className="text-sm text-muted">Shape the second texture, movement and real effects.</p>
+          <div className="flex flex-wrap justify-center gap-x-3 gap-y-4 md:justify-between">
+            {([
+              ["Texture", "texture"], ["Metal / FM", "fm"], ["Motion", "motion"],
+              ["Reverb", "reverb"], ["Echo", "delay"], ["Drive", "drive"]
+            ] as const).map(([label, key]) => <Knob key={key} label={label} value={synth.patch[key] ?? 0}
+              min={0} max={1} step={.01} defaultValue={0} format={formatPct}
+              onChange={value => synth.updatePatch({ [key]: value })} />)}
+          </div>
+        </div>
         <div className="flex flex-col gap-3 rounded-xl bg-surface p-3 shadow-border md:p-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>

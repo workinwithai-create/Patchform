@@ -16,12 +16,32 @@ function makeNoise(ctx: AudioContext): AudioBuffer {
   return buffer;
 }
 
+function makeImpulse(ctx: AudioContext, seconds = 3.5): AudioBuffer {
+  const n = Math.floor(ctx.sampleRate * seconds);
+  const buffer = ctx.createBuffer(2, n, ctx.sampleRate);
+  // A deterministic diffuse stereo impulse, generated locally; no external samples.
+  let seed = 12345;
+  for (let channel = 0; channel < 2; channel++) {
+    const data = buffer.getChannelData(channel);
+    for (let i = 0; i < n; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      data[i] = (seed / 4294967296 * 2 - 1) * Math.pow(1 - i / n, 3);
+    }
+  }
+  return buffer;
+}
+
 type Voice = {
   midi: number;
   osc: OscillatorNode;
   osc2: OscillatorNode | null;
   sub: OscillatorNode | null;
   noise: AudioBufferSourceNode | null;
+  texture: OscillatorNode | null;
+  textureGain: GainNode | null;
+  fm: OscillatorNode | null;
+  fmGain: GainNode | null;
+  nodes: AudioNode[];
   filter: BiquadFilterNode;
   amp: GainNode;
   startedAt: number;
@@ -31,6 +51,16 @@ type Voice = {
 export class SynthEngine {
   readonly ctx: AudioContext;
   private readonly master: GainNode;
+  private readonly bus: GainNode;
+  private readonly dry: GainNode;
+  private readonly wet: GainNode;
+  private readonly delay: DelayNode;
+  private readonly delayWet: GainNode;
+  private readonly feedback: GainNode;
+  private readonly driven: GainNode;
+  private readonly motion: GainNode;
+  private readonly lfo: OscillatorNode;
+  private readonly lfoDepth: GainNode;
   private readonly analyser: AnalyserNode;
   private readonly voices = new Map<number, Voice>();
   private readonly noiseBuffer: AudioBuffer;
@@ -58,6 +88,30 @@ export class SynthEngine {
     this.analyser.fftSize = 2048;
     this.analyser.smoothingTimeConstant = 0.62;
 
+    this.bus = ctx.createGain();
+    this.dry = ctx.createGain();
+    this.wet = ctx.createGain();
+    this.delay = ctx.createDelay(1);
+    this.delayWet = ctx.createGain();
+    this.feedback = ctx.createGain();
+    this.driven = ctx.createGain();
+    this.motion = ctx.createGain();
+    this.lfo = ctx.createOscillator();
+    this.lfoDepth = ctx.createGain();
+    const reverb = ctx.createConvolver();
+    reverb.buffer = makeImpulse(ctx);
+    const distortion = ctx.createWaveShaper();
+    distortion.curve = Float32Array.from({ length: 1024 }, (_, i) => Math.tanh((i / 511.5 - 1) * 4));
+    distortion.oversample = "2x";
+    this.bus.connect(this.motion);
+    this.motion.connect(this.dry).connect(this.master);
+    this.motion.connect(reverb).connect(this.wet).connect(this.master);
+    this.motion.connect(this.delay).connect(this.delayWet).connect(this.master);
+    this.delay.connect(this.feedback).connect(this.delay);
+    this.motion.connect(distortion).connect(this.driven).connect(this.master);
+    this.lfo.connect(this.lfoDepth).connect(this.motion.gain);
+    this.lfo.start();
+    this.applyEffects(patch, true);
     this.master.connect(compressor);
     compressor.connect(this.analyser);
     this.analyser.connect(ctx.destination);
@@ -110,11 +164,36 @@ export class SynthEngine {
       voice.osc.frequency.setTargetAtTime(hz, now, 0.012);
       voice.osc2?.frequency.setTargetAtTime(hz, now, 0.012);
       voice.sub?.frequency.setTargetAtTime(hz / 2, now, 0.012);
+      voice.texture?.frequency.setTargetAtTime(hz * (this.patch.textureRatio ?? 2), now, 0.012);
+      voice.fm?.frequency.setTargetAtTime(hz * 2.01, now, 0.012);
+      voice.fmGain?.gain.setTargetAtTime(hz * (this.patch.fm ?? 0) * 1.5, now, 0.012);
     }
+  }
+
+  private applyEffects(patch: Patch, immediate = false) {
+    const now = this.ctx.currentTime;
+    const set = (p: AudioParam, value: number) => {
+      if (immediate) p.value = value;
+      else p.setTargetAtTime(value, now, 0.045);
+    };
+    const reverb = clamp(patch.reverb ?? 0, 0, 1);
+    const delay = clamp(patch.delay ?? 0, 0, 1);
+    const drive = clamp(patch.drive ?? 0, 0, 1);
+    const motion = clamp(patch.motion ?? 0, 0, 1);
+    set(this.dry.gain, 1 - reverb * 0.45 - drive * 0.35);
+    set(this.wet.gain, reverb * 0.8);
+    set(this.delayWet.gain, delay * 0.55);
+    set(this.feedback.gain, delay * 0.52);
+    set(this.delay.delayTime, clamp(patch.delayTime ?? 0.35, 0.05, 0.9));
+    set(this.driven.gain, drive * 0.4);
+    set(this.motion.gain, 1 - motion * 0.35);
+    set(this.lfoDepth.gain, motion * 0.35);
+    set(this.lfo.frequency, clamp(patch.motionRate ?? 2, 0.1, 12));
   }
 
   setPatch(patch: Patch) {
     this.patch = patch;
+    this.applyEffects(patch);
     const now = this.ctx.currentTime;
     for (const voice of this.voices.values()) {
       voice.filter.type = patch.filterType;
@@ -162,11 +241,13 @@ export class SynthEngine {
     amp.gain.value = 0.0001;
 
     filter.connect(amp);
-    amp.connect(this.master);
+    amp.connect(this.bus);
+    const nodes: AudioNode[] = [];
 
     const oscGain = this.ctx.createGain();
     oscGain.gain.value = Math.max(0.08, 1 - patch.noiseMix * 0.9);
     oscGain.connect(filter);
+    nodes.push(oscGain);
 
     const osc = this.ctx.createOscillator();
     osc.type = patch.waveform;
@@ -184,6 +265,7 @@ export class SynthEngine {
       mix.gain.value = patch.osc2Mix;
       osc2.connect(mix);
       mix.connect(oscGain);
+      nodes.push(mix);
       osc2.start(now);
     }
 
@@ -196,6 +278,7 @@ export class SynthEngine {
       mix.gain.value = patch.subMix * 0.85;
       sub.connect(mix);
       mix.connect(filter);
+      nodes.push(mix);
       sub.start(now);
     }
 
@@ -208,12 +291,37 @@ export class SynthEngine {
       mix.gain.value = patch.noiseMix;
       noise.connect(mix);
       mix.connect(filter);
+      nodes.push(mix);
       noise.start(now);
     }
 
+    // Independently shaped harmonic layer; it can swell behind the main voice.
+    let texture: OscillatorNode | null = null;
+    let textureGain: GainNode | null = null;
+    if ((patch.texture ?? 0) > 0.01) {
+      texture = this.ctx.createOscillator();
+      texture.type = patch.textureType ?? "sine";
+      texture.frequency.value = freq * (patch.textureRatio ?? 2);
+      textureGain = this.ctx.createGain();
+      textureGain.gain.setValueAtTime(0, now);
+      textureGain.gain.linearRampToValueAtTime((patch.texture ?? 0) * PEAK * clamp(velocity, 0.001, 1) * 0.65, now + (patch.textureAttack ?? 0.05));
+      texture.connect(textureGain).connect(this.bus);
+      texture.start(now);
+    }
+    // Audio-rate frequency modulation creates inharmonic glass/metal/growl timbres.
+    let fm: OscillatorNode | null = null;
+    let fmGain: GainNode | null = null;
+    if ((patch.fm ?? 0) > 0.01) {
+      fm = this.ctx.createOscillator();
+      fm.frequency.value = freq * 2.01;
+      fmGain = this.ctx.createGain();
+      fmGain.gain.value = freq * (patch.fm ?? 0) * 1.5;
+      fm.connect(fmGain).connect(osc.frequency);
+      fm.start(now);
+    }
     const attack = Math.max(patch.attack, 0.006);
     const decay = Math.max(patch.decay, 0.012);
-    const peak = PEAK * velocity;
+    const peak = PEAK * clamp(velocity, 0.001, 1);
     const sustain = Math.max(peak * patch.sustain, 0.0001);
     amp.gain.setValueAtTime(0.0001, now);
     amp.gain.exponentialRampToValueAtTime(peak, now + attack);
@@ -233,6 +341,7 @@ export class SynthEngine {
       osc2,
       sub,
       noise,
+      texture, textureGain, fm, fmGain, nodes,
       filter,
       amp,
       startedAt: now,
@@ -251,6 +360,11 @@ export class SynthEngine {
     voice.amp.gain.cancelScheduledValues(now);
     voice.amp.gain.setValueAtTime(current, now);
     voice.amp.gain.exponentialRampToValueAtTime(0.0001, now + release);
+    if (voice.textureGain) {
+      const g = voice.textureGain.gain;
+      g.cancelAndHoldAtTime ? g.cancelAndHoldAtTime(now) : g.cancelScheduledValues(now);
+      g.linearRampToValueAtTime(0, now + release);
+    }
     voice.filter.frequency.cancelScheduledValues(now);
     voice.filter.frequency.setTargetAtTime(this.patch.cutoff, now, release * 0.25);
 
@@ -288,6 +402,8 @@ export class SynthEngine {
     try {
       voice.amp.gain.cancelScheduledValues(now);
       voice.amp.gain.setTargetAtTime(0.0001, now, 0.01);
+      voice.textureGain?.gain.cancelScheduledValues(now);
+      voice.textureGain?.gain.setTargetAtTime(0, now, 0.01);
       this.stopSources(voice, now + 0.03);
     } catch {
       /* already stopped */
@@ -297,13 +413,8 @@ export class SynthEngine {
   }
 
   private stopSources(voice: Voice, when: number) {
-    try {
-      voice.osc.stop(when);
-      voice.osc2?.stop(when);
-      voice.sub?.stop(when);
-      voice.noise?.stop(when);
-    } catch {
-      /* already stopped */
+    for (const source of [voice.osc, voice.osc2, voice.sub, voice.noise, voice.texture, voice.fm]) {
+      try { source?.stop(when); } catch { /* already stopped */ }
     }
   }
 
@@ -311,6 +422,9 @@ export class SynthEngine {
     try {
       voice.amp.disconnect();
       voice.filter.disconnect();
+      for (const node of [...voice.nodes, voice.osc, voice.osc2, voice.sub, voice.noise, voice.texture, voice.textureGain, voice.fm, voice.fmGain]) {
+        try { node?.disconnect(); } catch { /* disconnected */ }
+      }
     } catch {
       /* already disconnected */
     }
