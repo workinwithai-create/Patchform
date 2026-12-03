@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import { localCraft } from "@/lib/synth/local-crafter";
 import { sanitizePatch, type Patch } from "@/lib/synth/types";
 
 const SYSTEM = `You design analog-style synthesizer patches. Return ONLY a JSON object, no markdown, matching:
@@ -16,7 +17,7 @@ Map the description to real subtractive-synth technique:
 Keep numbers realistic. Do not include extra keys.`;
 
 type CraftResult =
-  | { ok: true; patch: Patch }
+  | { ok: true; patch: Patch; engine: "AI designer" | "Local designer" }
   | { ok: false; error: string };
 
 function extractJson(text: string): unknown {
@@ -43,16 +44,30 @@ export const craftPatch = createServerFn({ method: "POST" })
       typeof rawKey === "string" && rawKey.trim().startsWith("xai-") && rawKey.trim().length >= 20
         ? rawKey.trim().slice(0, 200)
         : undefined;
-    return { prompt: trimmed, apiKey };
+    const token = (input as { accessToken?: unknown }).accessToken;
+    const accessToken = typeof token === "string" && token.length <= 8192 ? token : undefined;
+    return { prompt: trimmed, apiKey, accessToken };
   })
   .handler(async ({ data }): Promise<CraftResult> => {
-    const apiKey = data.apiKey || process.env.XAI_API_KEY;
-    if (!apiKey) {
-      return {
-        ok: false,
-        error: "Add your xAI API key, or unlock with the Forge Pass.",
-      };
+    // Never spend a shared provider key on an unverified request.
+    // Existing lifetime customers can use their own key, as before.
+    let hasPass = false;
+    if (!data.apiKey) {
+      if (!data.accessToken) return { ok: false, error: "Sign in to Patchform again to verify your Forge Pass." };
+      try {
+        const res = await fetch("https://workinwithai.com/api/entitlements/me", {
+          headers: { Authorization: "Bearer " + data.accessToken, Origin: "https://patchform.vercel.app" },
+          cache: "no-store", signal: AbortSignal.timeout(8000),
+        });
+        const member = res.ok ? await res.json() as { signedIn?: boolean; hasBundle?: boolean } : null;
+        hasPass = Boolean(member?.signedIn && member.hasBundle);
+      } catch {
+        return { ok: false, error: "Could not verify your Forge Pass. Try again." };
+      }
+      if (!hasPass) return { ok: false, error: "Your Forge Pass could not be verified. Sign in again or check your membership." };
     }
+    const apiKey = data.apiKey || (hasPass ? process.env.XAI_API_KEY : undefined);
+    if (!apiKey) return { ok: true, patch: localCraft(data.prompt), engine: "Local designer" };
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 18000);
@@ -84,7 +99,7 @@ export const craftPatch = createServerFn({ method: "POST" })
       const text = body.choices?.[0]?.message?.content ?? "";
       const parsed = extractJson(text) as Partial<Patch>;
       const patch = sanitizePatch(parsed);
-      return { ok: true, patch };
+      return { ok: true, patch, engine: "AI designer" };
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") {
         return { ok: false, error: "Designer timed out. Try a shorter description." };
