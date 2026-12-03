@@ -17,6 +17,18 @@ export type Patch = {
   decay: number;
   sustain: number;
   release: number;
+  // Optional for backwards compatibility with saved instruments and factory presets.
+  texture?: number;
+  textureType?: Waveform;
+  textureRatio?: number;
+  textureAttack?: number;
+  fm?: number;
+  motion?: number;
+  motionRate?: number;
+  reverb?: number;
+  delay?: number;
+  delayTime?: number;
+  drive?: number;
 };
 
 export const WAVEFORMS: { id: Waveform; label: string }[] = [
@@ -44,9 +56,11 @@ export function sanitizePatch(input: Partial<Patch> & { name?: string }): Patch 
     ? (input.filterType as FilterType)
     : "lowpass";
 
+  const num = (value: unknown, fallback: number, low: number, high: number) =>
+    clamp(typeof value === 'number' && Number.isFinite(value) ? value : fallback, low, high);
   return {
-    name: (input.name ?? "Untitled").trim().slice(0, 40) || "Untitled",
-    description: (input.description ?? "").trim().slice(0, 180),
+    name: (typeof input.name === 'string' ? input.name : 'Untitled').trim().slice(0, 40) || 'Untitled',
+    description: (typeof input.description === 'string' ? input.description : '').trim().slice(0, 180),
     waveform,
     detune: clamp(Number(input.detune) || 0, 0, 50),
     osc2Mix: clamp(Number(input.osc2Mix) || 0, 0, 1),
@@ -58,7 +72,18 @@ export function sanitizePatch(input: Partial<Patch> & { name?: string }): Patch 
     filterEnv: clamp(Number(input.filterEnv) || 0, -1, 1),
     attack: clamp(Number(input.attack) || 0.01, 0.004, 2.5),
     decay: clamp(Number(input.decay) || 0.2, 0.01, 2.5),
-    sustain: clamp(Number(input.sustain) ?? 0.7, 0, 1),
+    sustain: num(input.sustain, 0.7, 0, 1),
     release: clamp(Number(input.release) || 0.25, 0.02, 5),
+    texture: num(input.texture, 0, 0, 1),
+    textureType: WAVEFORMS.some(w => w.id === input.textureType) ? input.textureType : 'sine',
+    textureRatio: num(input.textureRatio, 2, 0.5, 4),
+    textureAttack: num(input.textureAttack, 0.05, 0.005, 2),
+    fm: num(input.fm, 0, 0, 1),
+    motion: num(input.motion, 0, 0, 1),
+    motionRate: num(input.motionRate, 2, 0.1, 12),
+    reverb: num(input.reverb, 0, 0, 1),
+    delay: num(input.delay, 0, 0, 1),
+    delayTime: num(input.delayTime, 0.35, 0.05, 0.9),
+    drive: num(input.drive, 0, 0, 1),
   };
 }
