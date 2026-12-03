@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Wand2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { consumeHubSession } from "@/lib/license";
 import { craftPatch } from "@/lib/craft-patch";
 import { PRESETS } from "@/lib/synth/presets";
 import type { Patch } from "@/lib/synth/types";
@@ -22,6 +23,7 @@ type PatchCrafterProps = {
   locked?: boolean;
   needsKey?: boolean;
   apiKey?: string;
+  useOwnKey?: boolean;
 };
 
 export function PatchCrafter({
@@ -32,24 +34,28 @@ export function PatchCrafter({
   locked = false,
   needsKey = false,
   apiKey = "",
+  useOwnKey = false,
 }: PatchCrafterProps) {
   const [prompt, setPrompt] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [engine, setEngine] = useState<string | null>(null);
 
   const submit = async (text: string) => {
     const description = text.trim();
-    if (description.length < 2 || loading) return;
+    if (description.length < 2 || loading || locked || needsKey) return;
     setLoading(true);
     setError(null);
+    setEngine(null);
     try {
       const result = await craftPatch({
-        data: { prompt: description, apiKey: needsKey ? apiKey : undefined },
+        data: { prompt: description, apiKey: useOwnKey ? apiKey : undefined, accessToken: useOwnKey ? undefined : consumeHubSession()?.token },
       });
       if (!result.ok) {
         setError(result.error);
         return;
       }
+      setEngine(result.engine);
       onPatch(result.patch);
       if (live) onPreview();
     } catch {
@@ -108,7 +114,8 @@ export function PatchCrafter({
           </button>
         ))}
       </div>
-      {error ? <p className="text-sm text-danger">{error}</p> : null}
+      {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
+      {engine && <p role="status" className="text-sm text-muted">{engine}{engine === "Local designer" ? " · synth patch, not a sampled acoustic instrument. Reverb effects are not supported in this version." : ""}</p>}
       <div className="flex flex-col gap-2">
         <p className="text-micro font-medium uppercase tracking-widest text-faint">Factory</p>
         <div className="flex max-w-full gap-2 overflow-x-auto">
