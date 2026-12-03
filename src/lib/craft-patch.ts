@@ -1,5 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
-import { localCraft } from "@/lib/synth/local-crafter";
+import { localCraft, refinePatch } from "@/lib/synth/local-crafter";
 import { sanitizePatch, type Patch } from "@/lib/synth/types";
 
 const SYSTEM = `You design analog-style synthesizer patches. Return ONLY a JSON object, no markdown, matching:
@@ -14,7 +14,7 @@ Map the description to real subtractive-synth technique:
 - brass/lead: saw, medium attack, filterEnv
 - acid: square/saw, high resonance, low cutoff, high filterEnv
 - snare/hat/wind: noiseMix high, short decay, bandpass or highpass
-Keep numbers realistic. Do not include extra keys.`;
+Additional fields (all supported by the audio engine): texture 0-1, textureType sine|square|sawtooth|triangle, textureRatio 0.5-4, textureAttack 0.005-2 seconds, fm 0-1, motion 0-1, motionRate 0.1-12 Hz, reverb 0-1, delay 0-1, delayTime 0.05-0.9 seconds, drive 0-1. Combine layers to invent new timbres. Use actual reverb and echo controls for space. If refining an existing patch, preserve unrelated fields and return the entire updated object. Keep numbers realistic. Do not claim sampled acoustic realism.`;
 
 type CraftResult =
   | { ok: true; patch: Patch; engine: "AI designer" | "Local designer" }
@@ -46,7 +46,9 @@ export const craftPatch = createServerFn({ method: "POST" })
         : undefined;
     const token = (input as { accessToken?: unknown }).accessToken;
     const accessToken = typeof token === "string" && token.length <= 8192 ? token : undefined;
-    return { prompt: trimmed, apiKey, accessToken };
+    const rawBase = (input as { base?: unknown }).base;
+    const base = rawBase && typeof rawBase === "object" && !Array.isArray(rawBase) ? sanitizePatch(rawBase as Partial<Patch>) : undefined;
+    return { prompt: trimmed, apiKey, accessToken, base };
   })
   .handler(async ({ data }): Promise<CraftResult> => {
     // Never spend a shared provider key on an unverified request.
@@ -67,7 +69,10 @@ export const craftPatch = createServerFn({ method: "POST" })
       if (!hasPass) return { ok: false, error: "Your Forge Pass could not be verified. Sign in again or check your membership." };
     }
     const apiKey = data.apiKey || (hasPass ? process.env.XAI_API_KEY : undefined);
-    if (!apiKey) return { ok: true, patch: localCraft(data.prompt), engine: "Local designer" };
+    if (!apiKey) {
+      try { return { ok: true, patch: data.base ? refinePatch(data.base, data.prompt) : localCraft(data.prompt), engine: "Local designer" }; }
+      catch (error) { return { ok: false, error: error instanceof Error ? error.message : "Could not refine patch." }; }
+    }
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 18000);
@@ -82,11 +87,11 @@ export const craftPatch = createServerFn({ method: "POST" })
         body: JSON.stringify({
           model: "grok-4.5",
           temperature: 0.7,
-          max_tokens: 350,
+          max_tokens: 650,
           response_format: { type: "json_object" },
           messages: [
             { role: "system", content: SYSTEM },
-            { role: "user", content: data.prompt },
+            { role: "user", content: data.base ? JSON.stringify({ currentPatch: data.base, refinement: data.prompt }) : data.prompt },
           ],
         }),
       });
@@ -98,7 +103,7 @@ export const craftPatch = createServerFn({ method: "POST" })
       };
       const text = body.choices?.[0]?.message?.content ?? "";
       const parsed = extractJson(text) as Partial<Patch>;
-      const patch = sanitizePatch(parsed);
+      const patch = sanitizePatch({ ...data.base, ...parsed });
       return { ok: true, patch, engine: "AI designer" };
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") {
