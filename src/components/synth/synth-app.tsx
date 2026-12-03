@@ -91,6 +91,7 @@ export function SynthApp() {
           locked={locked}
           needsKey={needsKey}
           apiKey={license.apiKey}
+          useOwnKey={license.plan === "lifetime"}
           onPatch={synth.setPatch}
           onPreview={() => synth.preview()}
         />
