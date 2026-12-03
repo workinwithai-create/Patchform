@@ -304,8 +304,8 @@ export class SynthEngine {
       texture.frequency.value = freq * (patch.textureRatio ?? 2);
       textureGain = this.ctx.createGain();
       textureGain.gain.setValueAtTime(0, now);
-      textureGain.gain.linearRampToValueAtTime((patch.texture ?? 0) * 0.6, now + (patch.textureAttack ?? 0.05));
-      texture.connect(textureGain).connect(filter);
+      textureGain.gain.linearRampToValueAtTime((patch.texture ?? 0) * PEAK * clamp(velocity, 0.001, 1) * 0.65, now + (patch.textureAttack ?? 0.05));
+      texture.connect(textureGain).connect(this.bus);
       texture.start(now);
     }
     // Audio-rate frequency modulation creates inharmonic glass/metal/growl timbres.
@@ -321,7 +321,7 @@ export class SynthEngine {
     }
     const attack = Math.max(patch.attack, 0.006);
     const decay = Math.max(patch.decay, 0.012);
-    const peak = PEAK * velocity;
+    const peak = PEAK * clamp(velocity, 0.001, 1);
     const sustain = Math.max(peak * patch.sustain, 0.0001);
     amp.gain.setValueAtTime(0.0001, now);
     amp.gain.exponentialRampToValueAtTime(peak, now + attack);
@@ -360,6 +360,11 @@ export class SynthEngine {
     voice.amp.gain.cancelScheduledValues(now);
     voice.amp.gain.setValueAtTime(current, now);
     voice.amp.gain.exponentialRampToValueAtTime(0.0001, now + release);
+    if (voice.textureGain) {
+      const g = voice.textureGain.gain;
+      g.cancelAndHoldAtTime ? g.cancelAndHoldAtTime(now) : g.cancelScheduledValues(now);
+      g.linearRampToValueAtTime(0, now + release);
+    }
     voice.filter.frequency.cancelScheduledValues(now);
     voice.filter.frequency.setTargetAtTime(this.patch.cutoff, now, release * 0.25);
 
@@ -397,6 +402,8 @@ export class SynthEngine {
     try {
       voice.amp.gain.cancelScheduledValues(now);
       voice.amp.gain.setTargetAtTime(0.0001, now, 0.01);
+      voice.textureGain?.gain.cancelScheduledValues(now);
+      voice.textureGain?.gain.setTargetAtTime(0, now, 0.01);
       this.stopSources(voice, now + 0.03);
     } catch {
       /* already stopped */
