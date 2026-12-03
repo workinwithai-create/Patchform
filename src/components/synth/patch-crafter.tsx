@@ -8,17 +8,17 @@ import type { Patch } from "@/lib/synth/types";
 import { cn } from "@/lib/utils";
 
 const EXAMPLES = [
-  "warm analog pad like a Juno",
-  "plucky harp",
-  "acid bass",
-  "glass bell",
-  "breathy flute",
+  "Acoustic guitar with massive cathedral reverb and ghostly harmonics",
+  "Glass piano dissolving into a choir",
+  "Bass that growls like an engine but breathes",
+  "Cello crossed with a distorted church organ",
 ];
 
 type PatchCrafterProps = {
   patch: Patch;
   onPatch: (patch: Patch) => void;
   onPreview: () => void;
+  onAudition: () => Promise<void>;
   live: boolean;
   locked?: boolean;
   needsKey?: boolean;
@@ -30,6 +30,7 @@ export function PatchCrafter({
   patch,
   onPatch,
   onPreview,
+  onAudition,
   live,
   locked = false,
   needsKey = false,
@@ -37,6 +38,8 @@ export function PatchCrafter({
   useOwnKey = false,
 }: PatchCrafterProps) {
   const [prompt, setPrompt] = useState("");
+  const [refining, setRefining] = useState(false);
+  const [previous, setPrevious] = useState<Patch | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [engine, setEngine] = useState<string | null>(null);
@@ -49,15 +52,18 @@ export function PatchCrafter({
     setEngine(null);
     try {
       const result = await craftPatch({
-        data: { prompt: description, apiKey: useOwnKey ? apiKey : undefined, accessToken: useOwnKey ? undefined : consumeHubSession()?.token },
+        data: { prompt: description, base: refining ? patch : undefined, apiKey: useOwnKey ? apiKey : undefined, accessToken: useOwnKey ? undefined : consumeHubSession()?.token },
       });
       if (!result.ok) {
         setError(result.error);
         return;
       }
       setEngine(result.engine);
+      setPrevious(patch);
       onPatch(result.patch);
       if (live) onPreview();
+      setPrompt("");
+      setRefining(true);
     } catch {
       setError("Could not reach the designer. Try again.");
     } finally {
@@ -72,6 +78,15 @@ export function PatchCrafter({
 
   return (
     <section className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div><h2 className="font-display text-xl font-semibold">Invent a sound</h2><p className="text-sm text-muted">Describe it, hear it, refine it.</p></div>
+        <Button type="button" size="sm" variant="secondary" onClick={() => void onAudition()}>Hear current sound</Button>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={cn("chip", !refining && "is-on")} aria-pressed={!refining} onClick={() => {setRefining(false); setPrompt("");}}>New instrument</button>
+        <button type="button" className={cn("chip", refining && "is-on")} aria-pressed={refining} onClick={() => {setRefining(true); setPrompt("");}}>Refine current</button>
+        {previous && <button type="button" className="chip" onClick={() => {onPatch(previous);setPrevious(patch);if(live)onPreview();}}>Compare A/B</button>}
+      </div>
       <form onSubmit={onSubmit} className="flex flex-col gap-2 sm:flex-row">
         <label className="sr-only" htmlFor="instrument-prompt">
           Describe an instrument
@@ -81,7 +96,7 @@ export function PatchCrafter({
           value={prompt}
           onChange={(event) => setPrompt(event.target.value)}
           maxLength={400}
-          placeholder="Describe an instrument — rusty Rhodes, distant choir, rubber bass…"
+          placeholder={refining ? "Make it darker, more reverb, less distortion…" : "Invent an instrument — glass piano, ghost guitar…"}
           className="h-11 min-w-0 flex-1 rounded-md bg-surface-2 px-3.5 text-base text-fg shadow-border placeholder:text-faint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
         />
         <Button
@@ -90,7 +105,7 @@ export function PatchCrafter({
           className="shrink-0"
         >
           <Wand2 className="size-4" aria-hidden="true" />
-          {loading ? "Designing…" : "Craft patch"}
+          {loading ? "Designing…" : refining ? "Refine sound" : "Craft sound"}
         </Button>
       </form>
       {locked ? (
@@ -99,7 +114,7 @@ export function PatchCrafter({
         <p className="text-sm text-muted">Paste your xAI key above to craft.</p>
       ) : null}
       <div className="flex max-w-full gap-2 overflow-x-auto pb-0.5">
-        {EXAMPLES.map((example) => (
+        {(refining ? ["Make it darker", "More reverb", "Less distortion", "Longer tail", "More shimmer"] : EXAMPLES).map((example) => (
           <button
             key={example}
             type="button"
@@ -115,7 +130,7 @@ export function PatchCrafter({
         ))}
       </div>
       {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
-      {engine && <p role="status" className="text-sm text-muted">{engine}{engine === "Local designer" ? " · synth patch, not a sampled acoustic instrument. Reverb effects are not supported in this version." : ""}</p>}
+      {engine && <p role="status" className="text-sm text-muted">{engine}{engine === "Local designer" ? " · synthesized layers and real effects; not a sampled acoustic instrument." : ""}</p>}
       <div className="flex flex-col gap-2">
         <p className="text-micro font-medium uppercase tracking-widest text-faint">Factory</p>
         <div className="flex max-w-full gap-2 overflow-x-auto">
